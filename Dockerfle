@@ -1,70 +1,51 @@
+FROM ubuntu:24.04 AS builder
+
+RUN apt-get update && apt-get install -y curl unzip
+
+ARG TERRAFORM_VERSION=1.14.3
+RUN curl -fsSL https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip -o terraform.zip \
+    && unzip terraform.zip && chmod +x terraform
+
+RUN curl -fsSL https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -o yq && chmod +x yq
+
 FROM ubuntu:24.04
 
-# для разных проблем прочитал, что рекомендуется установить TZ сразу
-# так ли это? правильно ли?
+LABEL maintainer="devops-team"
 
-# часть этих пакетов из ТЗ есть по умолчанию в этой версии убунты, 
-# но на всякий случай указал все, если есть - то просто не будет 
-# установлен, я так понимаю (какая лучшая практика в таком случае?)
-RUN apt-get update && apt-get install -y \
+ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=UTC \
+    PATH="/usr/local/bin:$PATH"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     git \
     nano \
     jq \
-    unzip
-
-RUN apt-get update && apt-get install -y \
-    apt-transport-https \
     ca-certificates \
     gnupg \
-    && mkdir -p -m 755 /etc/apt/keyrings \
-    && curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.33/deb/Release.key \
-        | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg \
-    && chmod 644 /etc/apt/keyrings/kubernetes-apt-keyring.gpg \
-    && echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] \ 
-        https://pkgs.k8s.io/core:/stable:/v1.33/deb/ /' \ 
-        | tee /etc/apt/sources.list.d/kubernetes.list \
-    && chmod 644 /etc/apt/sources.list.d/kubernetes.list \
-    && apt-get update && apt-get install -y kubectl
-
-RUN apt-get update && apt-get install -y \
-    gpg \
-    && curl -fsSL https://packages.buildkite.com/helm-linux/helm-debian/gpgkey \
-        | gpg --dearmor | tee /usr/share/keyrings/helm.gpg > /dev/null \
-    && echo "deb [signed-by=/usr/share/keyrings/helm.gpg] \
-        https://packages.buildkite.com/helm-linux/helm-debian/any/ any main" \
-        | tee /etc/apt/sources.list.d/helm-stable-debian.list \
-    && apt-get update && apt-get install -y helm
-
-# правильно ли так фиксить версию? в идеале, наверное, значение тянуть откуда-то
-ARG TERRAFORM_VERSION=1.14.3
-RUN apt-get update && apt-get install -y \
-    software-properties-common \
-    && curl https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip \ 
-        -o terraform.zip \
-    && unzip terraform.zip \
-    && mv terraform /usr/local/bin/ \
-    && rm terraform.zip
-
-RUN curl -fsSL https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -o /usr/local/bin/yq \
-    && chmod +x /usr/local/bin/yq
-
-# в рекомендациях встречал еще установку python3-venv - надо?)
-RUN apt-get update && apt-get install -y \
     python3 \
-    python3-pip
+    python3-pip \
+    python3-venv \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
 
+RUN mkdir -p -m 755 /etc/apt/keyrings \
+    && curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.31/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg \
+    && echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.31/deb/ /' > /etc/apt/sources.list.d/kubernetes.list \
+    && curl -fsSL https://raw.githubusercontent.com/helm/scripts/main/get_helm_3 | bash \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /terraform /usr/local/bin/terraform
+COPY --from=builder /yq /usr/local/bin/yq
+
 RUN groupadd -g 1001 devops \
     && useradd -u 1001 -g devops -m -s /bin/bash devops \
-    && mkdir -p /workspace \
-    && chown -R devops:devops /workspace
+    && mkdir -p /workspace && chown -R devops:devops /workspace
 
 WORKDIR /workspace
-
 USER devops
 
 CMD ["/bin/bash"]
